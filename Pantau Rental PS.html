@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pantau Rental PS</title>
+<meta name="claude:search" content="Pemantau rental PlayStation dengan timer tiap TV. Pilih lama main, lihat sisa waktu dan tagihan, dengar alarm saat habis, lalu catat pemasukan harian. Tiap TV tampil seperti layar dengan angka besar.">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eceef7;--card:#fff;--ink:#181b33;--mute:#5b6080;--line:#cfd3e6;--blue:#2b3fd1;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10122a;--card:#1b1e3d;--ink:#eef0ff;--mute:#a4a9cc;--line:#343964;--blue:#8c9bff;--on:#10122a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10122a;--card:#1b1e3d;--ink:#eef0ff;--mute:#a4a9cc;--line:#343964;--blue:#8c9bff;--on:#10122a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Figtree,system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:16px}
+h1,h2,.angka{font-family:"Chakra Petch",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1{margin:0;font-size:28px}h2{font-size:19px;margin:28px 0 8px}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}
+.jam{font-size:28px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0 16px;color:var(--mute)}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.tv{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.layar{background:#0d0f24;color:#c9ceff;border-radius:8px;border:4px solid #000;text-align:center;padding:14px 6px}
+.layar .angka{font-size:40px;line-height:1.1;display:block}
+.main .layar{background:#1f2f9e;color:#fff}
+.habis .layar{background:#b3202c;color:#fff;animation:kedip 1s steps(2) infinite}
+@keyframes kedip{50%{background:#f04450}}
+@media (prefers-reduced-motion:reduce){.habis .layar{animation:none}}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-width:0}
+button{cursor:pointer;font-weight:600}
+button.utama{background:var(--blue);border-color:var(--blue);color:var(--on)}
+.nama{font-weight:600;font-size:17px;border-color:transparent;padding:2px 4px}
+.baris{display:flex;gap:8px;flex-wrap:wrap}.baris>*{flex:1}
+.kecil{color:var(--mute);font-size:13px}
+.tabel{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Pantau Rental PS</h1><div class="angka jam" id="jam"></div></header>
+<div class="bar">
+<button id="tambah">Tambah TV</button>
+</div>
+<div class="grid" id="grid"></div>
+<h2>Pemasukan hari ini: <span id="total" class="angka"></span></h2>
+<div class="tabel" id="riwayat"></div>
+<p><button id="hapus">Hapus riwayat hari ini</button></p>
+<h2>Riwayat bulanan</h2>
+<div class="bar"><select id="bulan" aria-label="Pilih bulan"></select><strong id="totalBulan"></strong></div>
+<div class="tabel" id="rekap"></div>
+<div class="tabel" id="detail"></div>
+<p class="kecil">Biarkan halaman ini tetap terbuka dan layar menyala supaya alarm bunyi. Data tersimpan hanya di browser perangkat ini.</p>
+</main>
+<script>
+const KEY='rentalps-v1';
+let d={tarif:5000,unit:[1,2,3,4].map(i=>({nama:'TV '+i})),log:[]};
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.unit)d=s}catch(e){}
+const simpan=()=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}};
+const $=id=>document.getElementById(id);
+const rp=n=>'Rp'+Math.round(n).toLocaleString('id-ID');
+const pukul=t=>new Date(t).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'});
+const lama=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [s/3600,s/60%60,s%60].map(x=>String(Math.floor(x)).padStart(2,'0')).join(':')};
+const hariIni=t=>new Date(t).toDateString()===new Date().toDateString();
+function el(tag,props,...anak){const e=Object.assign(document.createElement(tag),props);e.append(...anak);return e}
+const tombol=(teks,fn,cls='')=>el('button',{textContent:teks,onclick:fn,className:cls});
+// bebas: dihitung per menit, dibulatkan ke atas kelipatan Rp500
+const tagihan=(s,now)=>s.menit?s.harga:Math.ceil(Math.ceil((now-s.mulai)/60000)*s.tarif/60/500)*500;
+let audio;
+function bunyi(){if(!audio)return;[0,.25,.5].forEach(w=>{const o=audio.createOscillator(),g=audio.createGain();o.type='square';o.frequency.value=880;g.gain.value=.15;o.connect(g);g.connect(audio.destination);o.start(audio.currentTime+w);o.stop(audio.currentTime+w+.15)})}
+document.addEventListener('click',()=>{try{audio=audio||new AudioContext();audio.resume()}catch(e){}});
+
+function ubah(){simpan();render()}
+function kartu(u,i){
+  const s=u.sesi;
+  const nama=el('input',{className:'nama',value:u.nama,ariaLabel:'Nama TV',onchange:e=>{u.nama=e.target.value;simpan()}});
+  const layar=el('div',{className:'layar'},el('span',{className:'angka'}),el('span',{}));
+  const tarif=u.tarif??d.tarif;
+  const harga=el('input',{type:'number',min:0,step:500,value:tarif,style:'width:110px',onchange:e=>{u.tarif=Math.max(0,+e.target.value||0);ubah()}});
+  const k=el('section',{className:'tv'},nama,layar,el('label',{className:'kecil'},'Harga per jam (Rp) ',harga));
+  if(!s){
+    const pilih=el('select',{ariaLabel:'Lama main'});
+    [30,60,120,180,240,300,0].forEach(m=>pilih.add(new Option(m?(m<60?m+' menit':m/60+' jam')+' - '+rp(m*tarif/60):'Main bebas (bayar belakangan)',m)));
+    pilih.value=60;
+    const siapa=el('input',{placeholder:'Nama pemain (opsional)'});
+    k.append(siapa,pilih,el('div',{className:'baris'},
+      tombol('Mulai main',()=>{const m=+pilih.value;u.sesi={mulai:Date.now(),menit:m,harga:m*tarif/60,tarif,siapa:siapa.value};ubah()},'utama'),
+      tombol('Hapus TV',()=>{d.unit.splice(i,1);ubah()})));
+  }else{
+    k.append(el('div',{className:'kecil',textContent:(s.siapa?s.siapa+', ':'')+'mulai '+pukul(s.mulai)+(s.menit?', selesai '+pukul(s.mulai+s.menit*60000):', main bebas')}));
+    if(u.konfirmasi){
+      const total=tagihan(s,u.konfirmasi);
+      k.append(el('strong',{textContent:'Tagih '+rp(total)}),el('div',{className:'baris'},
+        tombol('Sudah dibayar',()=>{d.log.push({t:Date.now(),tv:u.nama,siapa:s.siapa,mulai:s.mulai,selesai:u.konfirmasi,total});delete u.sesi;delete u.konfirmasi;ubah()},'utama'),
+        tombol('Kembali',()=>{delete u.konfirmasi;ubah()}),
+        tombol('Batalkan tanpa catat',()=>{delete u.sesi;delete u.konfirmasi;ubah()})));
+    }else{
+      const b=el('div',{className:'baris'});
+      if(s.menit)[30,60].forEach(m=>b.append(tombol(m<60?'+30 menit':'+1 jam',()=>{
+        // kalau waktu sudah habis, tambahan dihitung dari sekarang
+        const lewat=Math.max(0,(Date.now()-s.mulai)/60000-s.menit);
+        s.menit+=lewat+m;s.harga+=m*s.tarif/60;s.bunyi=0;ubah()})));
+      k.append(b,tombol('Selesai & bayar',()=>{u.konfirmasi=Date.now();ubah()},'utama'));
+    }
+  }
+  u.node=k;return k;
+}
+function tik(){
+  const now=Date.now();
+  $('jam').textContent=new Date().toLocaleTimeString('id-ID');
+  d.unit.forEach(u=>{
+    if(!u.node)return;
+    const s=u.sesi,[a,b]=u.node.querySelector('.layar').children;
+    let cls='tv',angka='Kosong',ket='Siap dipakai';
+    if(s){
+      const sisa=s.menit?s.mulai+s.menit*60000-now:1;
+      cls+=sisa>0?' main':' habis';
+      angka=s.menit?lama(sisa+999):lama(now-s.mulai);
+      ket=sisa<=0?'Waktu habis!':s.menit?'Sisa waktu, bayar '+rp(s.harga):'Sudah main, sementara '+rp(tagihan(s,now));
+      if(sisa<=0&&!u.konfirmasi&&now-(s.bunyi||0)>5000){s.bunyi=now;bunyi()}
+    }
+    u.node.className=cls;a.textContent=angka;b.textContent=ket;
+  });
+}
+const kunciBulan=t=>{const x=new Date(t);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')};
+const tgl=t=>new Date(t).toLocaleDateString('id-ID',{day:'numeric',month:'short'});
+function tabel(kepala,isiBaris){
+  const t=el('table',{});
+  const baris=(isi,tag)=>t.append(el('tr',{},...isi.map(x=>el(tag,{textContent:x}))));
+  baris(kepala,'th');isiBaris.forEach(x=>baris(x,'td'));return t;
+}
+function bulanan(){
+  const sel=$('bulan'),kini=kunciBulan(Date.now()),dipilih=sel.value||kini;
+  const daftar=[...new Set([kini,...d.log.map(x=>kunciBulan(x.t))])].sort().reverse();
+  sel.replaceChildren(...daftar.map(b=>new Option(new Date(b+'-01T12:00').toLocaleDateString('id-ID',{month:'long',year:'numeric'}),b)));
+  sel.value=daftar.includes(dipilih)?dipilih:kini;
+  const log=d.log.filter(x=>kunciBulan(x.t)===sel.value).sort((a,b)=>b.t-a.t);
+  $('totalBulan').textContent='Total '+rp(log.reduce((a,x)=>a+x.total,0))+', '+log.length+' transaksi';
+  const hari=new Map();
+  log.forEach(x=>{const h=tgl(x.t),r=hari.get(h)||[0,0];r[0]++;r[1]+=x.total;hari.set(h,r)});
+  if(!log.length){$('rekap').replaceChildren(el('p',{className:'kecil',textContent:'Belum ada transaksi di bulan ini.'}));$('detail').replaceChildren();return}
+  $('rekap').replaceChildren(tabel(['Tanggal','Transaksi','Pemasukan'],[...hari].map(([h,r])=>[h,r[0],rp(r[1])])));
+  $('detail').replaceChildren(el('h2',{textContent:'Semua transaksi'}),tabel(['Tanggal','TV','Pemain','Jam main','Bayar'],log.map(x=>[tgl(x.t),x.tv,x.siapa||'-',pukul(x.mulai)+' - '+pukul(x.selesai),rp(x.total)])));
+}
+$('bulan').onchange=bulanan;
+function render(){
+  bulanan();
+  $('grid').replaceChildren(...d.unit.map(kartu));
+  const log=d.log.filter(x=>hariIni(x.t));
+  $('total').textContent=rp(log.reduce((a,x)=>a+x.total,0));
+  if(!log.length)$('riwayat').replaceChildren(el('p',{className:'kecil',textContent:'Belum ada transaksi. Tekan "Selesai & bayar" untuk mencatat.'}));
+  else{
+    const t=el('table',{});
+    const baris=(isi,tag)=>t.append(el('tr',{},...isi.map(x=>el(tag,{textContent:x}))));
+    baris(['TV','Pemain','Jam main','Bayar'],'th');
+    log.slice().reverse().forEach(x=>baris([x.tv,x.siapa||'-',pukul(x.mulai)+' - '+pukul(x.selesai),rp(x.total)],'td'));
+    $('riwayat').replaceChildren(t);
+  }
+  tik();
+}
+$('tambah').onclick=()=>{d.unit.push({nama:'TV '+(d.unit.length+1)});ubah()};
+let yakin=false;
+$('hapus').onclick=e=>{
+  if(!yakin){yakin=true;e.target.textContent='Tekan sekali lagi untuk menghapus';setTimeout(()=>{yakin=false;e.target.textContent='Hapus riwayat hari ini'},4000);return}
+  yakin=false;e.target.textContent='Hapus riwayat hari ini';d.log=d.log.filter(x=>!hariIni(x.t));ubah();
+};
+render();setInterval(tik,500);
+</script>
+</body>
+</html>
